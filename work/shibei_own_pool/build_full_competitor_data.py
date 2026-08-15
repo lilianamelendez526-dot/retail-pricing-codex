@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
 from retail_calc_web.competitor_price_fields import (
     validate_competitor_price_schema,
 )
+from retail_calc_web.runtime_assets import resolve_runtime_paths
 
 
 WORK_DIR = ROOT / "outputs" / "multi_competitor_runtime"
@@ -23,17 +24,16 @@ OWN_BRAND = ""
 OWN_CITY = ""
 OWN_STORE_NAME = ""
 OWN_GROUP_SPU_MAP = {}
-CATEGORY_MAP_PATH = ROOT / "retail_calc_web" / "internal_inputs" / "美团三级类目-0719.xlsx"
+RUNTIME_INPUTS_DIR = resolve_runtime_paths(project_root=ROOT).internal_inputs_dir
+CATEGORY_MAP_PATH = RUNTIME_INPUTS_DIR / "美团三级类目-0719.xlsx"
 
 # 网页流水线会按本次上传配置覆盖这两个集合；默认保持为空，避免绑定某家门店。
 BUSINESS_POOLS = {}
 BASELINE_SOURCES = []
+# Auto-generated cache belongs to the writable job area, not the immutable
+# production data package.
 BASELINE_SPU_CACHE_DIR = (
-    ROOT
-    / "retail_calc_web"
-    / "internal_inputs"
-    / "competitor_baselines"
-    / "spu_cache"
+    ROOT / "retail_calc_web" / "jobs" / "runtime_cache" / "spu_cache"
 )
 
 IDENTIFIER_COLUMNS = {

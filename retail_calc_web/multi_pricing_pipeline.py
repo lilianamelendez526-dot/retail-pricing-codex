@@ -21,13 +21,16 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.formula.translate import Translator
 from openpyxl.styles import Alignment, Font, PatternFill
 
+from retail_calc_web.runtime_assets import resolve_runtime_paths
+
 
 ROOT = Path(__file__).resolve().parents[1]
+RUNTIME_PATHS = resolve_runtime_paths(project_root=ROOT)
 DEFAULT_BEIJING_ACTIVITY_PATH = (
-    ROOT / "retail_calc_web" / "internal_inputs" / "北京活动价.xlsx"
+    RUNTIME_PATHS.internal_inputs_dir / "北京活动价.xlsx"
 )
 DEFAULT_SINGLE_PRIMARY_LABELS_PATH = (
-    ROOT / "retail_calc_web" / "internal_inputs" / "单竞对城市一级标签.json"
+    RUNTIME_PATHS.internal_inputs_dir / "单竞对城市一级标签.json"
 )
 ACTIVITY_DIR = ROOT / "work" / "activity_price_full_20260730"
 SCRIPTS_DIR = ROOT / "scripts"
@@ -832,7 +835,9 @@ def load_normalized_inputs(
         .set_index("一级分类")["大类"]
         .to_dict()
     )
-    reference_path = ROOT / "retail_calc_web" / "templates" / "多竞对完整结果参考模板.xlsx"
+    reference_path = (
+        RUNTIME_PATHS.templates_dir / "多竞对完整结果参考模板.xlsx"
+    )
     if reference_path.exists():
         reference_level1 = pd.read_excel(
             reference_path,

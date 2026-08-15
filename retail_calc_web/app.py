@@ -35,13 +35,23 @@ from retail_calc_web.pricing_modes import (
     fmcg_net_margin_floor_label,
     normalize_fmcg_net_margin_floor_mode,
 )
+from retail_calc_web.runtime_assets import (
+    EXPECTED_RUNTIME_VERSION,
+    INTERNAL_INPUTS_DIR_ENV,
+    RUNTIME_DIR_ENV,
+    TEMPLATES_DIR_ENV,
+    require_runtime_assets,
+    resolve_runtime_paths,
+    validate_runtime_assets,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
+RUNTIME_PATHS = resolve_runtime_paths(project_root=ROOT)
 CALC_DIR = ROOT / "work" / "retail_full_calc"
 MODULE1_DIR = ROOT / "work" / "module1_competitor_match"
 JOBS_DIR = ROOT / "retail_calc_web" / "jobs"
-INTERNAL_INPUTS_DIR = ROOT / "retail_calc_web" / "internal_inputs"
+INTERNAL_INPUTS_DIR = RUNTIME_PATHS.internal_inputs_dir
 DEFAULT_OUTPUT_DIR = Path.home() / "Desktop"
 RULE_VERSION = "2026-08-14-天津之眼两阶段相对竞争-净利率矩阵版"
 DEFAULT_MULTI_OUTPUT_FORMAT = "durable_upload"
@@ -179,8 +189,91 @@ def builtin_baseline_pools() -> dict[str, list[str]]:
         if paths:
             pools[brand] = [str(path) for path in paths]
     if missing:
-        raise ValueError(f"系统内置竞对基准商品池缺失：{'、'.join(missing)}")
+        raise ValueError(f"运行数据包中的竞对基准商品池缺失：{'、'.join(missing)}")
     return pools
+
+
+def runtime_asset_status_html(
+    output_format: str = DEFAULT_MULTI_OUTPUT_FORMAT,
+) -> str:
+    """Render a data-safe runtime package status for operator-facing pages."""
+
+    if output_format not in MULTI_OUTPUT_FORMAT_LABELS:
+        output_format = DEFAULT_MULTI_OUTPUT_FORMAT
+    report = validate_runtime_assets(
+        output_format,
+        expected_version=EXPECTED_RUNTIME_VERSION,
+        verify_integrity=False,
+    )
+    format_label = MULTI_OUTPUT_FORMAT_LABELS[output_format]
+    version = report.manifest_version or "未提供清单版本"
+    status_class = "ready" if report.ok else "blocked"
+    status_label = "已就绪" if report.ok else "未就绪"
+    title = "生产运行数据包已就绪" if report.ok else "生产运行数据包未就绪"
+    count_text = (
+        f"{len(report.assets)} 项资源校验通过"
+        if report.ok
+        else f"缺少 {len(report.missing)} 项，校验失败 {len(report.invalid)} 项"
+    )
+    issue_assets = tuple(report.missing) + tuple(report.invalid)
+    issue_rows = "".join(
+        "<li><strong>{}</strong><span>{}</span></li>".format(
+            html.escape(asset.label),
+            html.escape(asset.manifest_path),
+        )
+        for asset in issue_assets
+    )
+    manifest_rows = "".join(
+        f"<li><strong>资源清单</strong><span>{html.escape(issue)}</span></li>"
+        for issue in report.manifest_issues
+    )
+    details = ""
+    if issue_rows or manifest_rows:
+        details = (
+            f"<details><summary>查看全部问题（{len(issue_assets) + len(report.manifest_issues)}）</summary>"
+            f"<ul>{issue_rows}{manifest_rows}</ul></details>"
+        )
+    next_step = (
+        "资源完整，可以开始生产测算。"
+        if report.ok
+        else (
+            "请从受控内部渠道取得运行数据包，设置 RETAIL_CALC_RUNTIME_DIR，"
+            "重新启动网页后再提交任务。"
+        )
+    )
+    detailed_note = (
+        "选择详细版时，系统还会单独校验详细版参考模板。"
+        if output_format != "detailed"
+        else "当前按详细版要求校验，包含详细版参考模板。"
+    )
+    configured_externally = any(
+        str(os.environ.get(name, "")).strip()
+        for name in (
+            RUNTIME_DIR_ENV,
+            INTERNAL_INPUTS_DIR_ENV,
+            TEMPLATES_DIR_ENV,
+        )
+    )
+    location_label = (
+        "已配置仓库外运行数据包"
+        if configured_externally
+        else "使用源码兼容目录（尚未配置外部数据包）"
+    )
+    return f"""
+    <section class="runtimeStatus {status_class}" aria-live="polite">
+      <div class="runtimeStatusTop">
+        <div>
+          <span class="runtimeStatusKicker">生产资源 / {html.escape(format_label)}</span>
+          <strong>{html.escape(title)}</strong>
+        </div>
+        <span class="runtimeStatusBadge">{status_label}</span>
+      </div>
+      <p>{html.escape(count_text)} · 版本 {html.escape(version)}</p>
+      <div class="runtimeStatusPath">资源位置：{html.escape(location_label)}</div>
+      {details}
+      <small>{html.escape(next_step)} {html.escape(detailed_note)}</small>
+    </section>
+    """
 
 
 def latest_job_attachment(patterns: tuple[str, ...]) -> Path | None:
@@ -201,6 +294,16 @@ def latest_job_attachment(patterns: tuple[str, ...]) -> Path | None:
 
 
 def ensure_internal_inputs() -> None:
+    if any(
+        str(os.environ.get(name, "")).strip()
+        for name in (
+            RUNTIME_DIR_ENV,
+            INTERNAL_INPUTS_DIR_ENV,
+        )
+    ):
+        # A controlled package is immutable from the web application's point
+        # of view. Never backfill it with retained job attachments.
+        return
     INTERNAL_INPUTS_DIR.mkdir(parents=True, exist_ok=True)
     COMPETITOR_BASELINES_DIR.mkdir(parents=True, exist_ok=True)
     for field_name, meta in MULTI_INTERNAL_INPUTS.items():
@@ -670,6 +773,10 @@ def copy_queue_input(source: str, job_dir: Path, prefix: str) -> Path:
 
 
 def prepare_batch_queue_job(item: dict[str, object]) -> dict[str, object]:
+    require_runtime_assets(
+        str(item.get("output_format", DEFAULT_MULTI_OUTPUT_FORMAT)),
+        expected_version=EXPECTED_RUNTIME_VERSION,
+    )
     validated = validate_batch_store_folder(Path(str(item["source_folder"])))
     item.update(validated)
     job_id = uuid.uuid4().hex
@@ -693,7 +800,7 @@ def prepare_batch_queue_job(item: dict[str, object]) -> dict[str, object]:
         or searchwords_path is None
         or beijing_activity_path is None
     ):
-        raise ValueError("系统内置类目、搜索词或北京活动价底表缺失")
+        raise ValueError("运行数据包中的类目、搜索词或北京活动价底表缺失")
     config: dict[str, object] = {
         "own_brand": validated["own_brand"],
         "output_format": item["output_format"],
@@ -1137,8 +1244,8 @@ def internal_input_card(field_name: str) -> str:
     meta = MULTI_INTERNAL_INPUTS[field_name]
     path = available_internal_input(field_name)
     filename = path.name if path else str(meta["filename"])
-    status = "当前已启用系统内置版" if path else "当前内置文件缺失"
-    detail = "无需重复上传。" if path else "请先恢复内置文件，再执行流程。"
+    status = "当前运行数据包已启用" if path else "当前运行数据包文件缺失"
+    detail = "无需重复上传。" if path else "请先安装完整运行数据包，再执行流程。"
     badge_class = "builtinReady" if path else "builtinMissing"
     return (
         f'<div class="builtinInputCard {badge_class}">'
@@ -1680,14 +1787,14 @@ def render_competitor_upload_cards(draft: dict[str, object] | None = None) -> st
         if baseline_paths:
             missing_paths = [path for path in baseline_paths if not path.is_file()]
             baseline_title = (
-                f"系统内置基准已启用（我方编码列 {baseline_meta['own_column']}）"
+                f"运行数据包基准已启用（我方编码列 {baseline_meta['own_column']}）"
                 if not missing_paths
-                else "系统内置基准文件缺失"
+                else "运行数据包基准文件缺失"
             )
             baseline_detail = baseline_files
             baseline_status = "builtinReady" if not missing_paths else "builtinMissing"
         else:
-            baseline_title = "系统内置 UPC 唯一匹配策略"
+            baseline_title = "系统固定 UPC 唯一匹配策略"
             baseline_detail = "无需上传历史基准文件"
             baseline_status = "builtinReady"
         business_entry = business_pools.get(brand, {})
@@ -1773,6 +1880,14 @@ def html_page(
     if message:
         cls = "notice error" if is_error else "notice"
         message_html = f'<div class="{cls}">{html.escape(message)}</div>'
+    runtime_status_html = ""
+    if tool == "multi":
+        runtime_output_format = str(
+            (resume_config or {}).get(
+                "output_format", DEFAULT_MULTI_OUTPUT_FORMAT
+            )
+        )
+        runtime_status_html = runtime_asset_status_html(runtime_output_format)
 
     cards = list(result_cards or [])
     if not cards and (save_url or download_url):
@@ -1865,7 +1980,7 @@ def html_page(
         <div class="field">
           <label for="batchFolderFiles">选择门店数据文件夹（可选）</label>
           <input id="batchFolderFiles" name="{BATCH_UPLOAD_FIELD}" type="file" accept=".xlsx" multiple webkitdirectory directory>
-          <small>选择后会立即显示识别结果，并把成功匹配的文件自动填入下方对应入口；系统内置竞对基准表会自动忽略。</small>
+          <small>选择后会立即显示识别结果，并把成功匹配的文件自动填入下方对应入口；运行数据包中的竞对基准表会自动忽略。</small>
         </div>
         <div id="batchMatchPanel" class="batchMatchPanel" hidden>
           <div class="batchMatchHeading">
@@ -1934,17 +2049,17 @@ def html_page(
       </section>
 
       <section class="setupPanel">
-        <div class="sectionEyebrow">03 / 系统内置底表</div>
-        <h2>固定底表已内置，无需重复上传</h2>
+        <div class="sectionEyebrow">03 / 生产运行数据包</div>
+        <h2>固定底表由运行数据包提供，无需重复上传</h2>
         <div class="builtinInputGrid">
           {builtin_inputs_html}
         </div>
-        <small>后续如果要更新这两份底表，只需要替换系统内置文件，不需要运营每次重复上传。</small>
+        <small>后续更新请领取新版完整运行数据包，不要自行拼接或替换单个底表。</small>
       </section>
 
       <section class="setupPanel">
         <div class="sectionEyebrow">04 / 竞对商品池</div>
-        <h2>基准策略已内置，只上传本次商圈池</h2>
+        <h2>基准策略由运行数据包提供，只上传本次商圈池</h2>
         <p class="sectionIntro">至少上传一个参与测算品牌的本次商圈商品池；历史基准文件、基准商品 SPU 预标缓存和无基准品牌的 UPC 匹配策略均由系统固定管理。严格命中直接继承，只有未命中或冲突商品才重新执行 SPU 判断。</p>
         <div class="competitorGrid">
           {competitor_cards}
@@ -2007,7 +2122,7 @@ def html_page(
             meta_html = """
     <div class="meta">
       默认可一键运行全部四段；“仅生成基础数据”保留给运营排查或分步复核使用。
-      竞对商圈商品池会先按 sku_id 去重；有系统内置基准时优先继承唯一映射，无历史基准的品牌按我方 UPC 唯一匹配。
+      竞对商圈商品池会先按 sku_id 去重；有运行数据包基准时优先继承唯一映射，无历史基准的品牌按我方 UPC 唯一匹配。
     </div>
             """
         elif multi_stage == "spu":
@@ -2671,6 +2786,7 @@ def html_page(
       border: 1px solid #bbddd6;
       background: var(--ok-bg);
       line-height: 1.6;
+      white-space: pre-line;
     }}
     .notice.error {{
       border-color: #ffccc7;
@@ -2679,6 +2795,66 @@ def html_page(
     }}
     .notice.hidden {{
       display: none;
+    }}
+    .runtimeStatus {{
+      margin: 20px 0 24px;
+      padding: 18px 20px;
+      border: 1px solid #edb7ab;
+      border-radius: 18px;
+      background: #fff7f3;
+    }}
+    .runtimeStatus.ready {{
+      border-color: #9fd2c5;
+      background: #edf8f4;
+    }}
+    .runtimeStatusTop {{
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+    }}
+    .runtimeStatusTop strong {{
+      display: block;
+      margin-top: 4px;
+      font-size: 18px;
+    }}
+    .runtimeStatusKicker {{
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: .08em;
+    }}
+    .runtimeStatus.ready .runtimeStatusKicker {{ color: var(--primary); }}
+    .runtimeStatusBadge {{
+      flex: 0 0 auto;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: #ffe1d8;
+      color: #9a3824;
+      font-size: 12px;
+      font-weight: 800;
+    }}
+    .runtimeStatus.ready .runtimeStatusBadge {{
+      background: #cfeee4;
+      color: #075f50;
+    }}
+    .runtimeStatus p {{ margin: 10px 0 4px; }}
+    .runtimeStatusPath {{
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }}
+    .runtimeStatus details {{ margin-top: 12px; }}
+    .runtimeStatus summary {{ cursor: pointer; font-weight: 750; }}
+    .runtimeStatus ul {{ margin: 10px 0 0; padding-left: 22px; }}
+    .runtimeStatus li {{ margin: 7px 0; }}
+    .runtimeStatus li span {{
+      display: block;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      overflow-wrap: anywhere;
     }}
     .meta {{
       margin-top: 22px;
@@ -3157,6 +3333,7 @@ def html_page(
     {nav_html}
     <h1>{html.escape(title)}</h1>
       <p>{html.escape(intro)}</p>
+    {runtime_status_html}
     {message_html}
     <div id="clientNotice" class="notice hidden"></div>
     {form_html}
@@ -4140,6 +4317,7 @@ def multi_result_page(job_id: str) -> bytes:
 def batch_queue_page(message: str = "", is_error: bool = False) -> bytes:
     state = load_batch_queue_state()
     output_dir = html.escape(str(state.get("output_dir", "")))
+    runtime_status = runtime_asset_status_html(DEFAULT_MULTI_OUTPUT_FORMAT)
     notice = (
         f'<div class="notice {"error" if is_error else ""}">{html.escape(message)}</div>'
         if message
@@ -4175,8 +4353,21 @@ def batch_queue_page(message: str = "", is_error: bool = False) -> bytes:
     .two {{ display:grid; grid-template-columns:1fr 1fr; gap:12px; }}
     .submit {{ width:100%; margin-top:20px; padding:14px; font-size:16px; }}
     .hint {{ color:var(--muted); font-size:13px; line-height:1.65; margin-top:9px; }}
-    .notice {{ margin:0 4vw 18px; border-left:4px solid var(--green); padding:13px 16px; background:#edf9f4; }}
+    .notice {{ margin:0 4vw 18px; border-left:4px solid var(--green); padding:13px 16px; background:#edf9f4; white-space:pre-line; }}
     .notice.error {{ border-color:var(--red); background:#fff0ed; color:var(--red); }}
+    .runtimeStatus {{ margin:0 4vw 18px; padding:18px 20px; border:1px solid #edb7ab; border-radius:18px; background:#fff7f3; }}
+    .runtimeStatus.ready {{ border-color:#9fd2c5; background:#edf8f4; }}
+    .runtimeStatusTop {{ display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }}
+    .runtimeStatusTop strong {{ display:block; margin-top:4px; font-size:18px; }}
+    .runtimeStatusKicker {{ color:var(--orange); font-size:12px; font-weight:800; letter-spacing:.08em; }}
+    .runtimeStatus.ready .runtimeStatusKicker {{ color:var(--green); }}
+    .runtimeStatusBadge {{ flex:0 0 auto; padding:5px 10px; border-radius:999px; background:#ffe1d8; color:#9a3824; font-size:12px; font-weight:800; }}
+    .runtimeStatus.ready .runtimeStatusBadge {{ background:#cfeee4; color:#075f50; }}
+    .runtimeStatus p {{ margin:10px 0 4px; color:var(--muted); line-height:1.6; }}
+    .runtimeStatusPath {{ color:var(--muted); font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; overflow-wrap:anywhere; }}
+    .runtimeStatus details {{ margin-top:12px; }} .runtimeStatus summary {{ cursor:pointer; font-weight:750; }}
+    .runtimeStatus ul {{ margin:10px 0 0; padding-left:22px; }} .runtimeStatus li {{ margin:7px 0; }}
+    .runtimeStatus li span {{ display:block; color:var(--muted); font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; overflow-wrap:anywhere; }}
     .queueHead {{ display:flex; justify-content:space-between; gap:10px; align-items:center; flex-wrap:wrap; }}
     .queueActions {{ display:flex; gap:8px; flex-wrap:wrap; }}
     .metrics {{ display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin:18px 0; }}
@@ -4201,6 +4392,7 @@ def batch_queue_page(message: str = "", is_error: bool = False) -> bytes:
 <body>
   <header><div><small>多门店 / 串行队列</small><h1>批量活动价控制台</h1></div><a href="/?tool=multi">返回单店工作台</a></header>
   {notice}
+  {runtime_status}
   <main>
     <section class="panel setup">
       <div class="eyebrow">01 / 添加门店</div><h2>选择待跑总文件夹</h2>
@@ -4643,7 +4835,9 @@ class Handler(BaseHTTPRequestHandler):
             for field_name, meta in MULTI_INTERNAL_INPUTS.items():
                 internal_path = available_internal_input(field_name)
                 if internal_path is None:
-                    raise ValueError(f"系统内置{meta['label']}缺失，请先恢复内置文件")
+                    raise ValueError(
+                        f"运行数据包中的{meta['label']}缺失，请先安装完整数据包"
+                    )
                 config[field_name] = str(internal_path)
         finally:
             (job_dir / MULTI_DRAFT_FILENAME).write_text(
@@ -4694,6 +4888,25 @@ class Handler(BaseHTTPRequestHandler):
         config: dict[str, object] = {}
         try:
             form = self.parse_form()
+            requested_output_format = str(
+                form.getfirst("output_format", "")
+            ).strip()
+            if not requested_output_format:
+                requested_job = str(form.getfirst("resume_job", "")).strip()
+                previous_draft = (
+                    load_multi_draft(requested_job)
+                    if re.fullmatch(r"[0-9a-f]{32}", requested_job)
+                    else {}
+                )
+                requested_output_format = str(
+                    previous_draft.get(
+                        "output_format", DEFAULT_MULTI_OUTPUT_FORMAT
+                    )
+                ).strip()
+            require_runtime_assets(
+                requested_output_format,
+                expected_version=EXPECTED_RUNTIME_VERSION,
+            )
             job_id, job_dir, previous = self.prepare_multi_job(form)
             config = self.capture_multi_draft(
                 form,
@@ -4892,7 +5105,9 @@ class Handler(BaseHTTPRequestHandler):
             )
             search_path = available_internal_input("searchwords_workbook")
             if search_path is None:
-                raise ValueError("系统内置北京搜索词与搜索需求底表缺失，请先恢复内置文件")
+                raise ValueError(
+                    "运行数据包中的北京搜索词与搜索需求底表缺失"
+                )
 
             if uploaded_item is not None:
                 job_id = uuid.uuid4().hex
@@ -5173,7 +5388,7 @@ class Handler(BaseHTTPRequestHandler):
                 "beijing_activity_prices"
             )
             if beijing_activity_path is None:
-                raise ValueError("系统内置北京活动价底表缺失，请先恢复内置文件")
+                raise ValueError("运行数据包中的北京活动价底表缺失")
             execution = subprocess.run(
                 [
                     str(PYTHON),
@@ -5490,12 +5705,17 @@ class Handler(BaseHTTPRequestHandler):
             form = self.parse_form()
             source_root = Path(str(form.getfirst("source_root", "")).strip()).expanduser()
             output_dir = Path(str(form.getfirst("output_dir", "")).strip()).expanduser()
+            output_format = str(
+                form.getfirst("output_format", DEFAULT_MULTI_OUTPUT_FORMAT)
+            ).strip()
+            require_runtime_assets(
+                output_format,
+                expected_version=EXPECTED_RUNTIME_VERSION,
+            )
             result = enqueue_batch_folders(
                 source_root,
                 output_dir,
-                output_format=str(
-                    form.getfirst("output_format", DEFAULT_MULTI_OUTPUT_FORMAT)
-                ).strip(),
+                output_format=output_format,
                 fmcg_net_margin_floor_mode=str(
                     form.getfirst(
                         "fmcg_net_margin_floor_mode",

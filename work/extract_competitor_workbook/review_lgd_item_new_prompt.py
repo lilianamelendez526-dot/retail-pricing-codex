@@ -10,11 +10,15 @@ from pathlib import Path
 
 import pandas as pd
 
+from retail_calc_web.runtime_assets import resolve_runtime_paths
+
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE_WORKBOOK = ROOT / "input" / "competitor_product_groups.xlsx"
 OWN_WORKBOOK = ROOT / "input" / "own_product_groups.xlsx"
-SEARCH_WORKBOOK = ROOT / "retail_calc_web" / "internal_inputs" / "北京搜索词.xlsx"
+SEARCH_WORKBOOK = (
+    resolve_runtime_paths(project_root=ROOT).internal_inputs_dir / "北京搜索词.xlsx"
+)
 HELPER_PATH = Path(__file__).resolve().with_name("review_manual_spu_v2.py")
 
 

@@ -25,6 +25,7 @@ from retail_calc_web.prompt_registry import (
     verify_rule_contract,
 )
 from retail_calc_web.multi_delivery_compat import remove_fixed_spu_process_columns
+from retail_calc_web.runtime_assets import resolve_runtime_paths
 
 
 COMPETITOR_REVIEW_SCRIPT = (
@@ -38,9 +39,7 @@ OWN_POOL_SHEET = "我方商品池"
 OWN_GROUP_SHEET = "我方商品组"
 OWN_ITEM_ALIAS = "我方商品"
 COMPETITOR_SPU_OVERRIDE_PATH = (
-    ROOT
-    / "retail_calc_web"
-    / "internal_inputs"
+    resolve_runtime_paths(project_root=ROOT).internal_inputs_dir
     / "competitor_baselines"
     / "竞对商品组SPU人工复核_0806.xlsx"
 )

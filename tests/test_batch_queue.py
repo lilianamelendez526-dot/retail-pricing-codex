@@ -1,14 +1,140 @@
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from retail_calc_web import app
+from retail_calc_web.runtime_assets import (
+    DEFAULT_ASSETS,
+    EXPECTED_RUNTIME_VERSION,
+    RUNTIME_DIR_ENV,
+    asset_path,
+    resolve_runtime_paths,
+)
+
+
+class FakeForm:
+    def __init__(self, values: dict[str, str]) -> None:
+        self.values = values
+
+    def getfirst(self, key: str, default: object = None) -> object:
+        return self.values.get(key, default)
 
 
 class BatchQueueTests(unittest.TestCase):
+    def test_multi_page_lists_runtime_assets_without_exposing_local_path(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict(os.environ, {RUNTIME_DIR_ENV: directory}, clear=False):
+                page = app.html_page(tool="multi").decode("utf-8")
+
+        self.assertIn("生产运行数据包未就绪", page)
+        self.assertIn("缺少 11 项", page)
+        self.assertIn("internal_inputs/耐用固定商品组角色.json", page)
+        self.assertIn("已配置仓库外运行数据包", page)
+        self.assertNotIn(directory, page)
+
+    def test_multi_page_reports_ready_runtime_package(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_dir = Path(directory)
+            paths = resolve_runtime_paths(
+                env={RUNTIME_DIR_ENV: directory},
+                project_root=app.ROOT,
+            )
+            for spec in DEFAULT_ASSETS:
+                path = asset_path(spec, paths)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"synthetic")
+            paths.manifest_path.write_text(
+                json.dumps(
+                    {
+                        "version": EXPECTED_RUNTIME_VERSION,
+                        "files": {
+                            spec.manifest_path: {
+                                "size": len(b"synthetic"),
+                                "sha256": hashlib.sha256(b"synthetic").hexdigest(),
+                            }
+                            for spec in DEFAULT_ASSETS
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {RUNTIME_DIR_ENV: directory}, clear=False):
+                page = app.html_page(tool="multi").decode("utf-8")
+
+        self.assertIn("生产运行数据包已就绪", page)
+        self.assertIn("11 项资源校验通过", page)
+        self.assertNotIn(str(runtime_dir), page)
+
+    def test_batch_enqueue_preflight_stops_before_queue_mutation(self) -> None:
+        handler = object.__new__(app.Handler)
+        form = FakeForm(
+            {
+                "source_root": "/tmp/source",
+                "output_dir": "/tmp/output",
+                "output_format": "durable_upload",
+            }
+        )
+        with (
+            patch.object(app.Handler, "parse_form", return_value=form),
+            patch.object(app.Handler, "respond_html"),
+            patch.object(app, "batch_queue_page", return_value=b"error"),
+            patch.object(
+                app,
+                "require_runtime_assets",
+                side_effect=RuntimeError("运行资源预检失败"),
+            ) as preflight,
+            patch.object(app, "enqueue_batch_folders") as enqueue,
+        ):
+            handler.handle_batch_queue_enqueue()
+
+        preflight.assert_called_once()
+        enqueue.assert_not_called()
+
+    def test_batch_worker_rechecks_assets_before_validating_store(self) -> None:
+        with (
+            patch.object(
+                app,
+                "require_runtime_assets",
+                side_effect=RuntimeError("运行资源已被移除"),
+            ),
+            patch.object(app, "validate_batch_store_folder") as validate_folder,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "运行资源已被移除"):
+                app.prepare_batch_queue_job(
+                    {
+                        "source_folder": "/tmp/store",
+                        "output_format": "durable_upload",
+                    }
+                )
+
+        validate_folder.assert_not_called()
+
+    def test_multi_all_preflight_stops_before_job_directory_creation(self) -> None:
+        handler = object.__new__(app.Handler)
+        form = FakeForm({"output_format": "durable_upload"})
+        with (
+            patch.object(app.Handler, "parse_form", return_value=form),
+            patch.object(app.Handler, "respond_html"),
+            patch.object(app, "html_page", return_value=b"error"),
+            patch.object(
+                app,
+                "require_runtime_assets",
+                side_effect=RuntimeError("生产运行数据包未安装"),
+            ) as preflight,
+            patch.object(app.Handler, "prepare_multi_job") as prepare_job,
+        ):
+            handler.handle_multi_all()
+
+        preflight.assert_called_once()
+        prepare_job.assert_not_called()
+
     def test_folder_classifier_recognizes_product_online_status_name(self) -> None:
         paths = [
             Path("1-我方商品基准值.xlsx"),

@@ -260,8 +260,8 @@ def test_multi_base_page_uses_fixed_competitor_baselines(tmp_path: Path) -> None
     assert "竞对商品匹配-松鼠便利-济南奥体中路.xlsx" in page
     assert "竞对商品匹配-犀牛-青岛万达.xlsx" in page
     assert "竞对商品匹配-满佳喜-天津津南中心.xlsx" in page
-    assert page.count("系统内置 UPC 唯一匹配策略") == 1
-    assert "基准策略已内置，只上传本次商圈池" in page
+    assert page.count("系统固定 UPC 唯一匹配策略") == 1
+    assert "基准策略由运行数据包提供，只上传本次商圈池" in page
     assert "基准池一.xlsx" not in page
     assert "基准池二.xlsx" not in page
 
