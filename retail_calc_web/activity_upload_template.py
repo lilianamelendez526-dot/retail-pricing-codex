@@ -10,16 +10,17 @@ import pandas as pd
 from openpyxl import load_workbook
 from openpyxl.styles import Alignment
 
+from retail_calc_web.runtime_assets import resolve_runtime_paths
+
 
 ROOT = Path(__file__).resolve().parents[1]
+RUNTIME_PATHS = resolve_runtime_paths(project_root=ROOT)
 DEFAULT_UPLOAD_TEMPLATE_PATH = (
-    ROOT
-    / "retail_calc_web"
-    / "internal_inputs"
+    RUNTIME_PATHS.internal_inputs_dir
     / "批量添加直降活动商品-导入模板V2.0.xlsx"
 )
 DEFAULT_STORE_CODE_PATH = (
-    ROOT / "retail_calc_web" / "internal_inputs" / "仓店编码.xlsx"
+    RUNTIME_PATHS.internal_inputs_dir / "仓店编码.xlsx"
 )
 LEGACY_UPLOAD_SHEET_NAME = "活动上传模版"
 # 旧名称仅用于清理历史输出；新输出按大类拆分。

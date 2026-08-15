@@ -13,12 +13,13 @@ import build_all_spu_group_labels_full_rules as full
 import build_spu_group_role_outputs as roles
 import build_spu_inflow_match_detail as base
 import run_spu_group_stage1_regression as stage1
+from retail_calc_web.runtime_assets import resolve_runtime_paths
 
 
 FIXED_DURABLE_ROLE_PATH = (
-    Path(__file__).resolve().parents[1]
-    / "retail_calc_web"
-    / "internal_inputs"
+    resolve_runtime_paths(
+        project_root=Path(__file__).resolve().parents[1]
+    ).internal_inputs_dir
     / "耐用固定商品组角色.json"
 )
 ROLE_INFLOW = "SPU引流商品组"

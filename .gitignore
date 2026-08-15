@@ -43,6 +43,7 @@
 !/retail_calc_web/multi_spu_pipeline.py
 !/retail_calc_web/pricing_modes.py
 !/retail_calc_web/prompt_registry.py
+!/retail_calc_web/runtime_assets.py
 !/retail_calc_web/split_delivery_workbook.py
 !/retail_calc_web/subsidy_comparison_data.py
 !/retail_calc_web/subsidy_comparison_report.py
@@ -85,6 +86,7 @@
 !/tests/test_beijing_activity_prices.py
 !/tests/test_spu_capacity_tiers.py
 !/tests/test_pricing_modes.py
+!/tests/test_runtime_assets.py
 !/tests/test_multi_progress.py
 !/tests/test_multi_competitor_own_group_spu.py
 !/tests/test_split_delivery_workbook.py
@@ -94,6 +96,17 @@
 !/tests/test_market_benchmark_runtime.py
 !/tests/test_multi_upload_draft.py
 !/tests/test_multi_all_pipeline.py
+
+!/specs/
+/specs/*
+!/specs/public-runtime-pack/
+/specs/public-runtime-pack/*
+!/specs/public-runtime-pack/requirements.md
+!/specs/public-runtime-pack/design.md
+!/specs/public-runtime-pack/tasks.md
+
+# Controlled production data packages must never enter the public repository.
+/private_runtime_packages/
 
 **/.DS_Store
 **/__pycache__/

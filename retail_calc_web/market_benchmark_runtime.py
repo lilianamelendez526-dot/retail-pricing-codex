@@ -13,9 +13,13 @@ from typing import Iterable
 import numpy as np
 import pandas as pd
 
+from retail_calc_web.runtime_assets import resolve_runtime_paths
+
 
 ROOT = Path(__file__).resolve().parents[1]
-MARKET_BENCHMARK_ROOT = ROOT / "retail_calc_web" / "internal_inputs" / "market_benchmarks"
+MARKET_BENCHMARK_ROOT = (
+    resolve_runtime_paths(project_root=ROOT).internal_inputs_dir / "market_benchmarks"
+)
 MIN_GROUP_COUNT = 3
 MIN_EFFECTIVE_SAMPLE_SIZE = 3.0
 LOWER_PRICE_RATIO = 0.67

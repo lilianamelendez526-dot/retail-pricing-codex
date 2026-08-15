@@ -7,10 +7,13 @@ from typing import Iterable
 from openpyxl import load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
+from retail_calc_web.runtime_assets import resolve_runtime_paths
+
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE_TEMPLATE = (
-    ROOT / "retail_calc_web" / "templates" / "多竞对完整结果参考模板.xlsx"
+    resolve_runtime_paths(project_root=ROOT).templates_dir
+    / "多竞对完整结果参考模板.xlsx"
 )
 
 REFERENCE_SHEETS = [
